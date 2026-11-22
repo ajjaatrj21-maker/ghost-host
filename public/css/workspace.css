@@ -821,3 +821,159 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* live metrics */
+.metric-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+
+.metric-live #metric-stamp {
+  color: var(--dim);
+  font-size: 11.5px;
+}
+
+.metric-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 0 rgba(62, 207, 142, 0.5);
+  animation: metric-pulse 1.8s infinite;
+}
+
+@keyframes metric-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(62, 207, 142, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(62, 207, 142, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(62, 207, 142, 0);
+  }
+}
+
+.metric-live-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--ok);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.metric-live-tag i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.metric-value {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+
+.metric-value small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dim);
+  margin-left: 5px;
+}
+
+.metric-plot .spark {
+  width: 100%;
+  height: 64px;
+  display: block;
+}
+
+.metric-plot {
+  place-items: stretch;
+  padding: 2px 0;
+}
+
+.metric-empty {
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.metric-foot {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--dim);
+  margin-top: 8px;
+}
+
+/* function source editor */
+.code-area {
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+  background: #0b0d0f;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  white-space: pre;
+  overflow: auto;
+}
+
+.code-area:focus {
+  outline: none;
+  border-color: var(--acc);
+  box-shadow: 0 0 0 3px var(--acc-soft);
+}
+
+.check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.check-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  accent-color: var(--acc);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.fn-editor {
+  margin-top: 14px;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 12px;
+}
+
+.fn-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 6px;
+}
+
+.fn-head h4 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+}

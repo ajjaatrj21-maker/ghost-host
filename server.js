@@ -913,6 +913,10 @@ app.post(
         mountPath: req.body?.mountPath,
         serviceId: String(req.body?.serviceId || "") || undefined,
         region: req.body?.region,
+        code: typeof req.body?.code === "string" ? req.body.code.slice(0, 100000) : "",
+        cron: String(req.body?.cron || "").slice(0, 80),
+        http: Boolean(req.body?.http),
+        serverless: req.body?.serverless !== false,
       });
       return { environmentId, created };
     });
@@ -939,19 +943,117 @@ app.get(
 );
 
 app.get(
+  "/api/host/projects/:id/services/:serviceId/source",
+  ah(async (req, res) => {
+    const data = await withAnyToken(req.query.tokenId, async (secret) => {
+      let environmentId = String(req.query.environmentId || "");
+      if (!environmentId) {
+        const info = await rw.projectInfo(secret, req.params.id);
+        environmentId = info.environments[0]?.id || "";
+      }
+      return provision.getFunctionSource(secret, {
+        environmentId,
+        serviceId: String(req.params.serviceId),
+      });
+    });
+    res.json({ ok: true, ...data });
+  })
+);
+
+app.post(
+  "/api/host/projects/:id/services/:serviceId/source",
+  ah(async (req, res) => {
+    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    if (!code.trim()) return res.status(400).json({ error: "Function source cannot be empty." });
+    const result = await withAnyToken(req.body?.tokenId, async (secret) => {
+      let environmentId = String(req.body?.environmentId || "");
+      if (!environmentId) {
+        const info = await rw.projectInfo(secret, req.params.id);
+        environmentId = info.environments[0]?.id || "";
+      }
+      return provision.updateFunctionSource(secret, {
+        environmentId,
+        serviceId: String(req.params.serviceId),
+        code,
+        cron: String(req.body?.cron || ""),
+      });
+    });
+    res.json({ ok: true, ...result });
+  })
+);
+
+app.get(
+  "/api/host/projects/:id/services/:serviceId/metrics",
+  ah(async (req, res) => {
+    const minutes = Math.min(180, Math.max(5, Number(req.query.minutes) || 60));
+    const sampleRateSeconds = minutes > 60 ? 120 : 60;
+    const endDate = new Date();
+    const startDate = new Date(endDate.getTime() - minutes * 60 * 1000);
+    const measurements = ["CPU_USAGE", "MEMORY_USAGE_GB", "NETWORK_RX_GB", "NETWORK_TX_GB"];
+    const rows = await withAnyToken(req.query.tokenId, async (secret) => {
+      let environmentId = String(req.query.environmentId || "");
+      if (!environmentId) {
+        const info = await rw.projectInfo(secret, req.params.id);
+        environmentId = info.environments[0]?.id || "";
+      }
+      return rw.metrics(secret, {
+        projectId: String(req.params.id),
+        environmentId,
+        serviceId: String(req.params.serviceId),
+        startDate: startDate.toISOString(),
+        endDate: endDate.toISOString(),
+        measurements,
+        sampleRateSeconds,
+      });
+    });
+    const series = {};
+    for (const row of rows) {
+      series[row.measurement] = (row.values || [])
+        .filter((point) => Number.isFinite(point?.value) && Number.isFinite(point?.ts))
+        .map((point) => ({ ts: point.ts * 1000, value: point.value }));
+    }
+    res.json({ ok: true, windowMinutes: minutes, sampleRateSeconds, series });
+  })
+);
+
+app.get(
   "/api/host/logs",
   ah(async (req, res) => {
     const kind = String(req.query.kind || "deploy");
-    const rows = await withAnyToken(req.query.tokenId, (secret) =>
-      provision.deploymentLogs(secret, {
-        kind,
-        projectId: String(req.query.projectId || ""),
-        serviceId: String(req.query.serviceId || ""),
-        environmentId: String(req.query.environmentId || ""),
-        deploymentId: String(req.query.deploymentId || ""),
-        lines: req.query.lines,
-      })
-    );
+    const deploymentId = String(req.query.deploymentId || "");
+    const lines = Math.min(500, Number(req.query.lines) || 300);
+    let rows = [];
+    let cliError = null;
+    try {
+      rows = await withAnyToken(req.query.tokenId, (secret) =>
+        provision.deploymentLogs(secret, {
+          kind,
+          projectId: String(req.query.projectId || ""),
+          serviceId: String(req.query.serviceId || ""),
+          environmentId: String(req.query.environmentId || ""),
+          deploymentId,
+          lines,
+        })
+      );
+    } catch (err) {
+      cliError = err;
+    }
+    if (!rows.length && deploymentId && (kind === "deploy" || kind === "build")) {
+      try {
+        rows = await withAnyToken(req.query.tokenId, (secret) =>
+          rw.deploymentLogs(secret, deploymentId, lines)
+        );
+      } catch {
+        /* keep the original engine error below */
+      }
+    }
+    if (!rows.length && cliError) {
+      const message = String(cliError.message || "");
+      if (/does not have an associated build|no logs|not found|deployment not found/i.test(message)) {
+        return res.json({ ok: true, logs: [], note: message });
+      }
+      throw cliError;
+    }
     res.json({ ok: true, logs: rows });
   })
 );

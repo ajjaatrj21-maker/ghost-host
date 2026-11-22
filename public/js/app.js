@@ -831,6 +831,7 @@ function wireConsole() {
 
   /* service sheet */
   $("#svc-close").addEventListener("click", () => $("#service-modal").close());
+  $("#service-modal").addEventListener("close", () => stopMetricsPoll());
   $$("#svc-tabs [data-svc-tab]").forEach((btn) =>
     btn.addEventListener("click", () => renderServiceTab(btn.dataset.svcTab))
   );
@@ -1476,6 +1477,14 @@ const TEMPLATES = [
   { name: "Python service", repo: "tiangolo/fastapi", note: "FastAPI starter" },
 ];
 
+const FUNCTION_STARTER = `export default {
+  fetch: () =>
+    new Response("Hello from your function", {
+      headers: { "content-type": "text/plain" },
+    }),
+};
+`;
+
 function projectById(id) {
   return state.owner.projects.find((p) => p.id === id) || null;
 }
@@ -1669,7 +1678,7 @@ function openCreateDialog(kind, preset = {}) {
     empty: ["Empty service", "A service with no source — attach anything later."],
     volume: ["New volume", "Persistent disk attached to a service."],
     bucket: ["New bucket", "Object storage for files and uploads."],
-    function: ["Function", "Serverless functions are not available on this workspace."],
+    function: ["New function", `Run a single TypeScript file on Bun inside ${project.name || "this project"}.`],
   };
   const head = names[kind] || names.empty;
   title.textContent = head[0];
@@ -1744,6 +1753,19 @@ function openCreateDialog(kind, preset = {}) {
         <option value="sin">Asia (sin)</option>
       </select></label>
     </div>`;
+  } else if (kind === "function") {
+    fields.innerHTML = `<div class="create-grid">
+      ${fieldHtml("name", "Function name", { placeholder: "optional — auto-generated" })}
+      <label class="field"><span>Source · index.ts</span>
+        <textarea class="code-area" data-f="code" spellcheck="false" autocomplete="off">${esc(FUNCTION_STARTER)}</textarea>
+        <small>One TypeScript file, Bun runtime, up to 96 KB.</small>
+      </label>
+      <div class="check-row">
+        <label><input type="checkbox" data-f="http" checked /> Public HTTP domain</label>
+        <label><input type="checkbox" data-f="serverless" checked /> Serverless (sleep when idle)</label>
+      </div>
+      ${fieldHtml("cron", "Cron schedule", { placeholder: "optional — e.g. 0 2 * * *", hint: "Five fields — used when the HTTP domain is off." })}
+    </div>`;
   } else {
     fields.innerHTML = `<p class="sheet-note">This resource is not available on this workspace yet.</p>`;
     submit.hidden = true;
@@ -1792,12 +1814,28 @@ async function submitCreate() {
       } else if (kind === "bucket") {
         body.name = value("name");
         body.region = value("region") || "sjc";
+      } else if (kind === "function") {
+        body.name = value("name");
+        body.code = $('[data-f="code"]', fields)?.value || "";
+        body.http = Boolean($('[data-f="http"]', fields)?.checked);
+        body.serverless = Boolean($('[data-f="serverless"]', fields)?.checked);
+        const cron = body.http ? "" : value("cron");
+        if (cron) body.cron = cron;
       }
-      await api(`/api/host/projects/${encodeURIComponent(state.owner.project)}/services`, {
+      const data = await api(`/api/host/projects/${encodeURIComponent(state.owner.project)}/services`, {
         method: "POST",
         body,
       });
-      toast("Service created — the first deploy starts on its own.");
+      if (kind === "function") {
+        const made = data.created || {};
+        toast(
+          made.warning ||
+            (made.domain ? `Function is live at ${made.domain}` : "Function created — the first deploy is starting."),
+          Boolean(made.warning)
+        );
+      } else {
+        toast("Service created — the first deploy starts on its own.");
+      }
     }
     $("#create-modal").close();
     await loadWorkspace();
@@ -1832,6 +1870,7 @@ function openService(svc) {
 
 function renderServiceTab(tab) {
   if (!state.owner.svc) return;
+  stopMetricsPoll();
   state.owner.svcTab = tab;
   $$("#svc-tabs [data-svc-tab]").forEach((btn) =>
     btn.classList.toggle("is-active", btn.dataset.svcTab === tab)
@@ -1845,6 +1884,7 @@ function renderServiceTab(tab) {
       `/api/host/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(service.id)}/deployments?environmentId=${encodeURIComponent(environmentId)}&limit=12`
     )
       .then((data) => {
+        if (state.owner.svcTab !== "deployments") return;
         const rows = data.deployments || [];
         body.innerHTML = rows.length
           ? rows
@@ -1868,6 +1908,7 @@ function renderServiceTab(tab) {
         );
       })
       .catch((err) => {
+        if (state.owner.svcTab !== "deployments") return;
         body.innerHTML = `<p class="sheet-note">${esc(err.message)}</p>`;
       });
   } else if (tab === "variables") {
@@ -1877,12 +1918,14 @@ function renderServiceTab(tab) {
       openVariables(projectId, service.id, environmentId, state.owner.svc.projectName, service.name)
     );
   } else if (tab === "metrics") {
-    body.innerHTML = `<div class="metrics-grid">
-      <div class="metric-card"><div class="metric-head"><span>CPU</span><span>live</span></div><div class="metric-plot">Streaming from the running service</div></div>
-      <div class="metric-card"><div class="metric-head"><span>Memory</span><span>live</span></div><div class="metric-plot">Streaming from the running service</div></div>
-      <div class="metric-card wide"><div class="metric-head"><span>Network</span><span>live</span></div><div class="metric-plot">Streaming from the running service</div></div>
-    </div>
-    <p class="sheet-note" style="margin-top:12px">Metrics appear once a deployment is live.</p>`;
+    body.innerHTML = `<div class="metric-live"><span class="metric-pulse"></span>Live metrics<span id="metric-stamp">connecting…</span></div>
+      <div class="metrics-grid" id="metrics-grid">
+        ${["CPU", "Memory", "Network in", "Network out"]
+          .map((label) => `<div class="metric-card"><div class="metric-head"><span>${label}</span></div><div class="metric-value">—</div><div class="metric-plot">Loading…</div></div>`)
+          .join("")}
+      </div>
+      <p class="sheet-note" id="metrics-note" style="margin-top:12px">Reading CPU, memory and network samples from the running service.</p>`;
+    loadMetrics();
   } else if (tab === "console") {
     body.innerHTML = `<p class="sheet-note">Open the running app, or read its live output in Deploy Logs.</p>
       <div class="svc-actions">
@@ -1897,11 +1940,157 @@ function renderServiceTab(tab) {
       <div class="dep-row"><div class="dep-main"><b>Public domain</b><span>${esc(service.publicUrl || "not assigned yet")}</span></div>
         ${service.publicUrl ? `<a class="btn btn-quiet btn-sm" href="${esc(service.publicUrl)}" target="_blank" rel="noopener">Open</a>` : ""}</div>
       <div class="dep-row"><div class="dep-main"><b>Latest deployment</b><span>${esc((service.deployments || [])[0]?.status || "none")}</span></div>
-        <button class="btn btn-quiet btn-sm" id="svc-settings-vars" type="button">Variables</button></div>`;
+        <button class="btn btn-quiet btn-sm" id="svc-settings-vars" type="button">Variables</button></div>
+      <div id="fn-editor" class="fn-editor"></div>`;
     $("#svc-settings-vars").addEventListener("click", () =>
       openVariables(projectId, service.id, environmentId, state.owner.svc.projectName, service.name)
     );
+    loadFunctionEditor(projectId, service.id, environmentId);
   }
+}
+
+/* -------- live metrics -------- */
+
+const METRIC_CARDS = [
+  { key: "CPU_USAGE", label: "CPU", color: "#8b5cf6", unit: "vCPU", kind: "cpu" },
+  { key: "MEMORY_USAGE_GB", label: "Memory", color: "#3ecf8e", unit: "GB", kind: "size" },
+  { key: "NETWORK_RX_GB", label: "Network in", color: "#38bdf8", unit: "GB", kind: "size" },
+  { key: "NETWORK_TX_GB", label: "Network out", color: "#f5a524", unit: "GB", kind: "size" },
+];
+
+function stopMetricsPoll() {
+  if (state.owner.metricsTimer) {
+    clearTimeout(state.owner.metricsTimer);
+    state.owner.metricsTimer = null;
+  }
+}
+
+function formatMetricValue(value, card) {
+  const n = Number(value) || 0;
+  if (card.kind === "cpu") return { text: n.toFixed(3), unit: "vCPU" };
+  if (n >= 1) return { text: n.toFixed(2), unit: "GB" };
+  if (n === 0) return { text: "0", unit: "GB" };
+  return { text: (n * 1024).toFixed(1), unit: "MB" };
+}
+
+function sparkSvg(values, color) {
+  if (!values.length) return `<span class="metric-empty">No samples yet</span>`;
+  const w = 240;
+  const h = 64;
+  const max = Math.max(...values, 0.000001);
+  const step = values.length > 1 ? w / (values.length - 1) : w;
+  const points = values
+    .map((value, index) => `${(index * step).toFixed(1)},${(h - 3 - (Math.max(0, value) / max) * (h - 8)).toFixed(1)}`)
+    .join(" ");
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+    <polygon points="0,${h} ${points} ${w},${h}" fill="${color}" opacity="0.14"></polygon>
+    <polyline points="${points}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"></polyline>
+  </svg>`;
+}
+
+function renderMetricCards(series) {
+  const grid = $("#metrics-grid");
+  if (!grid) return;
+  grid.innerHTML = METRIC_CARDS.map((card) => {
+    const points = Array.isArray(series[card.key]) ? series[card.key] : [];
+    const values = points.map((point) => Number(point.value) || 0);
+    const last = values.length ? values[values.length - 1] : null;
+    const peak = values.length ? Math.max(...values) : null;
+    const now = last === null ? { text: "—", unit: "" } : formatMetricValue(last, card);
+    const top = peak === null ? "—" : `${formatMetricValue(peak, card).text} ${formatMetricValue(peak, card).unit}`;
+    return `<div class="metric-card">
+      <div class="metric-head"><span>${card.label}</span><span class="metric-live-tag"><i></i>live</span></div>
+      <div class="metric-value">${esc(now.text)}<small>${esc(now.unit)}</small></div>
+      <div class="metric-plot">${sparkSvg(values, card.color)}</div>
+      <div class="metric-foot"><span>peak ${esc(top)}</span><span>${values.length} pts</span></div>
+    </div>`;
+  }).join("");
+}
+
+async function loadMetrics() {
+  const ctx = state.owner.svc;
+  if (!ctx || state.owner.svcTab !== "metrics") return;
+  const grid = $("#metrics-grid");
+  const note = $("#metrics-note");
+  if (!grid) return;
+  try {
+    const query = new URLSearchParams({ environmentId: ctx.environmentId || "", minutes: "60" });
+    const data = await api(
+      `/api/host/projects/${encodeURIComponent(ctx.projectId)}/services/${encodeURIComponent(ctx.service.id)}/metrics?${query}`
+    );
+    if (!grid.isConnected || state.owner.svcTab !== "metrics") return;
+    const series = data.series || {};
+    renderMetricCards(series);
+    const stamp = $("#metric-stamp");
+    if (stamp) stamp.textContent = `updated ${new Date().toLocaleTimeString()}`;
+    const total = Object.values(series).reduce((sum, points) => sum + (points?.length || 0), 0);
+    if (note) {
+      note.textContent = total
+        ? `Sampled every ${data.sampleRateSeconds || 60}s across the last ${data.windowMinutes || 60} minutes.`
+        : "No samples in this window yet — values appear within a minute of a live deployment.";
+    }
+  } catch (err) {
+    if (note) note.textContent = `${err.message} Retrying shortly.`;
+  }
+  if (state.owner.svcTab === "metrics" && $("#metrics-grid")?.isConnected) {
+    state.owner.metricsTimer = setTimeout(loadMetrics, 60000);
+  }
+}
+
+/* -------- function source -------- */
+
+async function loadFunctionEditor(projectId, serviceId, environmentId) {
+  const box = $("#fn-editor");
+  if (!box) return;
+  let data = null;
+  try {
+    const query = new URLSearchParams({ environmentId: environmentId || "" });
+    data = await api(
+      `/api/host/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/source?${query}`
+    );
+  } catch {
+    return;
+  }
+  if (!data?.function || !box.isConnected) return;
+  box.innerHTML = `<div class="fn-head"><h4>Function source</h4><span class="ws-card-tag">Bun</span></div>
+    <p class="sheet-note">Edit the deployed TypeScript and push a new version. One file, up to 96 KB.</p>
+    <textarea class="code-area" id="fn-code" spellcheck="false" autocomplete="off">${esc(data.code || "")}</textarea>
+    <div class="create-grid" style="margin-top:10px">
+      <label class="field"><span>Cron schedule</span>
+        <input id="fn-cron" value="${esc(data.cronSchedule || "")}" placeholder="optional — e.g. 0 2 * * *" />
+      </label>
+    </div>
+    <div class="svc-actions" style="margin-top:10px">
+      <button class="btn btn-primary btn-sm" id="fn-save" type="button">Save &amp; redeploy</button>
+    </div>
+    <p class="field-error" id="fn-error"></p>`;
+  $("#fn-save").addEventListener("click", async () => {
+    const error = $("#fn-error");
+    const button = $("#fn-save");
+    const code = $("#fn-code").value;
+    error.textContent = "";
+    if (!code.trim()) {
+      error.textContent = "Function source cannot be empty.";
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "Deploying…";
+    try {
+      await api(
+        `/api/host/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/source`,
+        {
+          method: "POST",
+          body: { environmentId, code, cron: $("#fn-cron").value.trim() },
+        }
+      );
+      toast("Function saved — a new deployment is starting.");
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      button.disabled = false;
+      button.textContent = "Save & redeploy";
+    }
+  });
 }
 
 /* -------- deployment logs -------- */
