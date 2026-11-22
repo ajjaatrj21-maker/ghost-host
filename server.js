@@ -12,6 +12,7 @@ const backup = require("./lib/backup");
 const rw = require("./lib/railway");
 const jobs = require("./lib/jobs");
 const deploy = require("./lib/deploy");
+const provision = require("./lib/provision");
 
 const app = express();
 app.set("trust proxy", true);
@@ -505,6 +506,12 @@ async function publicJob(req) {
   return null;
 }
 
+function publicSafe(row) {
+  if (!row) return row;
+  const { tokenId, tokenLabel, accessHash, logs, ...rest } = row;
+  return rest;
+}
+
 app.get(
   "/api/public/my",
   ah(async (req, res) => {
@@ -515,7 +522,7 @@ app.get(
     const history = (await db.listDeployments()).filter(
       (d) => d.userKey === req.visitor && !seen.has(d.id)
     );
-    const merged = [...mine, ...history]
+    const merged = [...mine, ...history.map(publicSafe)]
       .map(({ accessHash, ...rest }) => rest)
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
       .slice(0, 12);
@@ -531,8 +538,7 @@ app.get(
     if (!job) return res.status(404).json({ error: "Job not found" });
     const live = jobs.jobs.get(req.params.id);
     if (live) return res.json({ job: { ...jobs.publicJob(live), logs: live.logs } });
-    const { accessHash, ...safe } = job;
-    res.json({ job: safe });
+    res.json({ job: publicSafe(job) });
   })
 );
 
@@ -693,29 +699,32 @@ async function anyTokenSecret(explicitId) {
   return null;
 }
 
+const ACCOUNT_RETRY_RE =
+  /not authorized|limit exceeded|upgrade to provision|provision more resources|We limited this workspace|unusual activity/i;
+
 async function withAnyToken(explicitId, fn) {
-  const secrets = [];
-  if (explicitId) {
-    const secret = await db.getTokenSecret(String(explicitId));
-    if (secret) secrets.push(secret);
-  }
+  const candidates = [];
+  const push = (id, secret) => {
+    if (id && secret && !candidates.some((c) => c.secret === secret)) candidates.push({ id, secret });
+  };
+  if (explicitId) push(String(explicitId), await db.getTokenSecret(String(explicitId)));
   for (const token of await db.listTokens()) {
     if (!token.active || token.status === "error") continue;
-    const secret = await db.getTokenSecret(token.id);
-    if (secret && !secrets.includes(secret)) secrets.push(secret);
+    push(token.id, await db.getTokenSecret(token.id));
   }
-  if (!secrets.length) {
+  if (!candidates.length) {
     const err = new Error("Add a deploy token to the pool first");
     err.status = 400;
     throw err;
   }
   let lastError = null;
-  for (const secret of secrets) {
+  for (const candidate of candidates) {
     try {
-      return await fn(secret);
+      return await fn(candidate.secret);
     } catch (err) {
       lastError = err;
-      if (!/not authorized/i.test(err.message)) throw err;
+      if (!ACCOUNT_RETRY_RE.test(String(err.message || ""))) throw err;
+      db.markTokenError(candidate.id, leakFree(err.message)).catch(() => {});
     }
   }
   throw lastError;
@@ -861,6 +870,89 @@ app.delete(
   ah(async (req, res) => {
     await withAnyToken(req.query.tokenId, (secret) => rw.deleteProject(secret, req.params.id));
     res.json({ ok: true });
+  })
+);
+
+/* ---------------- Owner: create project, add services, read logs ---------------- */
+
+app.post(
+  "/api/host/projects",
+  ah(async (req, res) => {
+    const name = normalizeName(req.body?.name);
+    if (!name) return res.status(400).json({ error: "Project name needs 2-60 characters." });
+    const project = await withAnyToken(req.body?.tokenId, (secret) => rw.createProject(secret, name));
+    res.json({ ok: true, project });
+  })
+);
+
+app.post(
+  "/api/host/projects/:id/services",
+  ah(async (req, res) => {
+    const kind = String(req.body?.kind || "");
+    const projectId = String(req.params.id);
+    const result = await withAnyToken(req.body?.tokenId, async (secret) => {
+      let environmentId = String(req.body?.environmentId || "");
+      if (!environmentId) {
+        const info = await rw.projectInfo(secret, projectId);
+        environmentId = info.environments[0]?.id || "";
+        if (!environmentId) {
+          const err = new Error("No environment on this project.");
+          err.status = 400;
+          throw err;
+        }
+      }
+      const created = await provision.addService(secret, {
+        kind,
+        projectId,
+        environmentId,
+        database: req.body?.database,
+        image: req.body?.image,
+        repo: req.body?.repo,
+        branch: req.body?.branch,
+        name: String(req.body?.name || "").trim().slice(0, 60),
+        mountPath: req.body?.mountPath,
+        serviceId: String(req.body?.serviceId || "") || undefined,
+        region: req.body?.region,
+      });
+      return { environmentId, created };
+    });
+    res.json({ ok: true, ...result });
+  })
+);
+
+app.get(
+  "/api/host/projects/:id/services/:serviceId/deployments",
+  ah(async (req, res) => {
+    const projectId = String(req.params.id);
+    const serviceId = String(req.params.serviceId);
+    const limit = Math.min(30, Number(req.query.limit) || 12);
+    const deployments = await withAnyToken(req.query.tokenId, async (secret) => {
+      let environmentId = String(req.query.environmentId || "");
+      if (!environmentId) {
+        const info = await rw.projectInfo(secret, projectId);
+        environmentId = info.environments[0]?.id || "";
+      }
+      return rw.listDeployments(secret, { projectId, serviceId, environmentId, first: limit });
+    });
+    res.json({ ok: true, deployments });
+  })
+);
+
+app.get(
+  "/api/host/logs",
+  ah(async (req, res) => {
+    const kind = String(req.query.kind || "deploy");
+    const rows = await withAnyToken(req.query.tokenId, (secret) =>
+      provision.deploymentLogs(secret, {
+        kind,
+        projectId: String(req.query.projectId || ""),
+        serviceId: String(req.query.serviceId || ""),
+        environmentId: String(req.query.environmentId || ""),
+        deploymentId: String(req.query.deploymentId || ""),
+        lines: req.query.lines,
+      })
+    );
+    res.json({ ok: true, logs: rows });
   })
 );
 

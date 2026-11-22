@@ -7,7 +7,8 @@
     <meta name="description" content="Drop a ZIP or connect a GitHub repo. GHOST HOST builds and runs it 24/7 — free, no token, no signup." />
     <meta name="theme-color" content="#0b0c0d" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 6c12 0 20 9 20 22v22l-7-5-6 5-7-5-7 5-6-5-7 5V28C12 15 20 6 32 6z' fill='%230b0c0d' stroke='%238b5cf6' stroke-width='3'/%3E%3Ccircle cx='25' cy='29' r='3.4' fill='%233ecf8e'/%3E%3Ccircle cx='39' cy='29' r='3.4' fill='%233ecf8e'/%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/css/style.css?v=2.7.2" />
+    <link rel="stylesheet" href="/css/style.css?v=2.8.0" />
+    <link rel="stylesheet" href="/css/workspace.css?v=2.8.0" />
   </head>
   <body>
     <!-- ===================== PUBLIC SITE ===================== -->
@@ -274,16 +275,61 @@
         </div>
       </header>
 
-      <div class="console-body">
-        <aside class="cside" aria-label="Console sections">
-          <span class="rail-label">Console</span>
-          <button class="ctab is-active" data-tab="overview" type="button">Overview</button>
-          <button class="ctab" data-tab="deploy" type="button">Deploy</button>
-          <button class="ctab" data-tab="tokens" type="button">Token pool</button>
-          <button class="ctab" data-tab="users" type="button">Users</button>
-          <button class="ctab" data-tab="deployments" type="button">Deployments</button>
-          <button class="ctab" data-tab="projects" type="button">Projects</button>
-          <button class="ctab" data-tab="database" type="button">Database</button>
+      <div class="console-body ws-shell">
+        <nav class="ws-rail" aria-label="Console">
+          <span class="ws-rail-brand" title="GHOST HOST">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 6c12 0 20 9 20 22v24l-7-5-6 5-7-5-7 5-6-5-7 5V28C12 15 20 6 32 6z" fill="none" stroke="currentColor" stroke-width="4" /><circle cx="25" cy="29" r="3" fill="currentColor" /><circle cx="39" cy="29" r="3" fill="currentColor" /></svg>
+          </span>
+          <button class="ws-ico is-active" data-tab="projects" type="button" title="Projects" aria-label="Projects">
+            <svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.4" /><rect x="11" y="3" width="6" height="6" rx="1.4" /><rect x="3" y="11" width="6" height="6" rx="1.4" /><rect x="11" y="11" width="6" height="6" rx="1.4" /></svg>
+          </button>
+          <button class="ws-ico" data-tab="overview" type="button" title="Usage" aria-label="Usage">
+            <svg viewBox="0 0 20 20"><path d="M4 16V9M9 16V5M14 16v-4" /></svg>
+          </button>
+          <button class="ws-ico" data-tab="deployments" type="button" title="Deployments" aria-label="Deployments">
+            <svg viewBox="0 0 20 20"><path d="M4 6l6-3 6 3-6 3-6-3zM4 10l6 3 6-3M4 14l6 3 6-3" /></svg>
+          </button>
+          <button class="ws-ico" data-tab="tokens" type="button" title="Token pool" aria-label="Token pool">
+            <svg viewBox="0 0 20 20"><circle cx="7" cy="8" r="3.4" /><path d="M10 10l6 6M14 14l2-2" /></svg>
+          </button>
+          <button class="ws-ico" data-tab="users" type="button" title="Users" aria-label="Users">
+            <svg viewBox="0 0 20 20"><circle cx="8" cy="7" r="3" /><path d="M3 16c0-2.6 2.2-4 5-4s5 1.4 5 4M14 6a3 3 0 010 5M15 12c1.6.5 2.5 1.8 2.5 4" /></svg>
+          </button>
+          <button class="ws-ico" data-tab="database" type="button" title="Database" aria-label="Database">
+            <svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.4" /><path d="M4 5v10c0 1.3 2.7 2.4 6 2.4s6-1.1 6-2.4V5M4 10c0 1.3 2.7 2.4 6 2.4s6-1.1 6-2.4" /></svg>
+          </button>
+          <button class="ws-ico" data-tab="deploy" type="button" title="New deployment" aria-label="New deployment">
+            <svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" /></svg>
+          </button>
+          <span class="ws-rail-space"></span>
+          <button class="ws-ico" id="ws-rail-back" type="button" title="Back to site" aria-label="Back to site">
+            <svg viewBox="0 0 20 20"><path d="M12 4L6 10l6 6" /></svg>
+          </button>
+        </nav>
+
+        <aside class="cside ws-side" aria-label="Console sections">
+          <div class="ws-workspace">
+            <span class="ws-avatar">G</span>
+            <div class="ws-ws-info">
+              <b>GHOST HOST</b>
+              <span>Workspace Owner</span>
+            </div>
+          </div>
+          <div class="ws-side-scroll">
+            <span class="rail-label">Workspace</span>
+            <button class="ctab is-active" data-tab="projects" type="button">Projects</button>
+            <button class="ctab" data-tab="overview" type="button">Overview</button>
+            <button class="ctab" data-tab="deploy" type="button">Deploy</button>
+            <button class="ctab" data-tab="deployments" type="button">Deployments</button>
+            <button class="ctab" data-tab="tokens" type="button">Token pool</button>
+            <button class="ctab" data-tab="users" type="button">Users</button>
+            <button class="ctab" data-tab="database" type="button">Database</button>
+            <div class="ws-projects-head">
+              <span>Projects</span>
+              <button id="ws-new-project" type="button" title="New project">+</button>
+            </div>
+            <div id="ws-projects" class="ws-projects"></div>
+          </div>
           <div class="cside-foot">
             <span id="c-version"></span>
             <span id="c-uptime"></span>
@@ -443,14 +489,53 @@
             </div>
           </section>
 
-          <!-- Projects -->
+          <!-- Projects canvas -->
           <section class="panel" data-panel="projects">
-            <div class="panel-head">
-              <div><h1>Projects</h1><p>Live view of what exists on the connected hosting account.</p></div>
-              <button class="btn btn-primary btn-sm" id="btn-load-projects" type="button">Load projects</button>
+            <div class="ws-canvas-head">
+              <div class="ws-canvas-title">
+                <button class="icon-btn ws-back" id="ws-project-back" type="button" aria-label="All projects" hidden>
+                  <svg viewBox="0 0 20 20"><path d="M12 4L6 10l6 6" /></svg>
+                </button>
+                <h1 id="ws-project-name">All's Projects</h1>
+                <span class="env-badge" id="ws-project-env">production</span>
+              </div>
+              <div class="ws-canvas-actions">
+                <span class="chip" id="ws-project-count">0 projects</span>
+                <button class="btn btn-primary btn-sm" id="ws-add-btn" type="button">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
+                  Add
+                </button>
+                <button class="btn btn-quiet btn-sm" id="btn-refresh-projects" type="button">Refresh</button>
+              </div>
             </div>
-            <div id="project-list" class="project-list"></div>
+
+            <div class="ws-grid" id="ws-grid"></div>
             <p class="empty" id="projects-empty">Projects are not loaded yet.</p>
+
+            <div class="create-menu" id="create-menu" hidden>
+              <div class="create-menu-main" id="create-main">
+                <p class="create-q">What would you like to create?</p>
+                <button type="button" data-add="repo"><span class="cm-ico">◉</span>GitHub Repository<span class="cm-arrow">›</span></button>
+                <button type="button" data-add="database" class="is-active"><span class="cm-ico">▤</span>Database<span class="cm-arrow">›</span></button>
+                <button type="button" data-add="template"><span class="cm-ico">▱</span>Template<span class="cm-arrow">›</span></button>
+                <button type="button" data-add="image"><span class="cm-ico">◫</span>Docker Image<span class="cm-arrow">›</span></button>
+                <button type="button" data-add="function"><span class="cm-ico">ƒ</span>Function<span class="cm-arrow">›</span></button>
+                <button type="button" data-add="bucket"><span class="cm-ico">▥</span>Bucket<span class="cm-arrow">›</span></button>
+                <button type="button" data-add="volume"><span class="cm-ico">◫</span>Volume<span class="cm-arrow">›</span></button>
+                <button type="button" data-add="empty"><span class="cm-ico">⌘</span>Empty Service</button>
+                <button type="button" data-add="zip"><span class="cm-ico">⬆</span>ZIP folder</button>
+              </div>
+              <div class="create-menu-db" id="create-db" hidden>
+                <label class="db-search">
+                  <button id="db-back" type="button" aria-label="Back">←</button>
+                  <input id="db-filter" placeholder="Choose a database…" autocomplete="off" />
+                </label>
+                <button type="button" data-db="postgres" class="is-active"><span class="db-logo">🐘</span>PostgreSQL</button>
+                <button type="button" data-db="redis"><span class="db-logo">🧱</span>Redis</button>
+                <button type="button" data-db="mongo"><span class="db-logo">🍃</span>MongoDB</button>
+                <button type="button" data-db="mysql"><span class="db-logo">🐬</span>MySQL</button>
+              </div>
+            </div>
           </section>
 
           <!-- Database -->
@@ -478,6 +563,65 @@
         </div>
       </div>
     </div>
+
+    <!-- Create service -->
+    <dialog class="modal wide" id="create-modal">
+      <form method="dialog" class="modal-card" id="create-form">
+        <div class="card-head">
+          <div><h2 id="create-title">New service</h2><p id="create-sub"></p></div>
+          <button class="icon-btn" id="create-close" type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="create-fields"></div>
+        <p class="form-error" id="create-error" role="alert"></p>
+        <div class="modal-actions">
+          <button class="btn btn-quiet" id="create-cancel" type="button">Cancel</button>
+          <button class="btn btn-primary" id="create-submit" type="button">Create</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Service sheet -->
+    <dialog class="modal sheet" id="service-modal">
+      <div class="modal-card service-sheet">
+        <div class="sheet-head">
+          <div class="sheet-title">
+            <span class="svc-logo" id="svc-logo">◉</span>
+            <h2 id="svc-title">service</h2>
+            <span class="svc-state" id="svc-state">offline</span>
+          </div>
+          <button class="icon-btn" id="svc-close" type="button" aria-label="Close">✕</button>
+        </div>
+        <nav class="sheet-tabs" id="svc-tabs">
+          <button type="button" data-svc-tab="deployments" class="is-active">Deployments</button>
+          <button type="button" data-svc-tab="variables">Variables</button>
+          <button type="button" data-svc-tab="metrics">Metrics</button>
+          <button type="button" data-svc-tab="console">Console</button>
+          <button type="button" data-svc-tab="settings">Settings</button>
+        </nav>
+        <div class="sheet-body" id="svc-body"></div>
+      </div>
+    </dialog>
+
+    <!-- Deployment logs -->
+    <dialog class="modal wide deplog" id="deplog-modal">
+      <div class="modal-card">
+        <div class="card-head">
+          <div><h2 id="deplog-title">Deployment</h2><p id="deplog-sub"></p></div>
+          <button class="icon-btn" id="deplog-close" type="button" aria-label="Close">✕</button>
+        </div>
+        <nav class="log-tabs" id="deplog-tabs">
+          <button type="button" data-deplog="details" class="is-active">Details</button>
+          <button type="button" data-deplog="build">Build Logs</button>
+          <button type="button" data-deplog="deploy">Deploy Logs</button>
+          <button type="button" data-deplog="http">Network Logs</button>
+        </nav>
+        <div class="log-filter">
+          <input id="deplog-search" placeholder="Filter and search logs" autocomplete="off" />
+          <button class="icon-btn" id="deplog-refresh" type="button" title="Refresh">↻</button>
+        </div>
+        <div class="log-table" id="deplog-body"></div>
+      </div>
+    </dialog>
 
     <!-- Login -->
     <dialog class="modal" id="login-modal">
@@ -523,7 +667,7 @@
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-    <script src="/js/vendor/fflate.js?v=2.7.2" defer></script>
-    <script src="/js/app.js?v=2.7.2" defer></script>
+    <script src="/js/vendor/fflate.js?v=2.8.0" defer></script>
+    <script src="/js/app.js?v=2.8.0" defer></script>
   </body>
 </html>

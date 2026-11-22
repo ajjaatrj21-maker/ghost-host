@@ -12,7 +12,7 @@ const state = {
   es: null,
   owner: {
     view: "site",
-    tab: "overview",
+    tab: "projects",
     tokens: [],
     pool: null,
     jobs: [],
@@ -27,6 +27,10 @@ const state = {
     jobId: null,
     db: null,
     projects: [],
+    project: "",
+    svc: null,
+    deplog: null,
+    createKind: "",
   },
 };
 
@@ -659,7 +663,7 @@ function setView(view) {
 function openConsole() {
   setView("console");
   if (location.hash !== "#/console") history.replaceState(null, "", "#/console");
-  switchTab("overview");
+  switchTab("projects");
 }
 
 function closeConsole() {
@@ -673,8 +677,12 @@ function closeConsole() {
 
 function switchTab(tab) {
   state.owner.tab = tab;
-  $$(".ctab").forEach((btn) => btn.classList.toggle("is-active", btn.dataset.tab === tab));
+  $$(".ctab, .ws-ico[data-tab]").forEach((btn) =>
+    btn.classList.toggle("is-active", btn.dataset.tab === tab)
+  );
   $$(".panel").forEach((panel) => panel.classList.toggle("is-active", panel.dataset.panel === tab));
+  closeCreateMenu();
+  if (tab === "projects") loadWorkspace();
   if (tab === "overview") loadOverview();
   if (tab === "deploy") loadDeployTokens();
   if (tab === "tokens") loadTokens();
@@ -684,8 +692,11 @@ function switchTab(tab) {
 }
 
 function wireConsole() {
-  $$(".ctab").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+  $$(".ctab, .ws-ico[data-tab]").forEach((btn) =>
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab))
+  );
   $("#btn-back").addEventListener("click", closeConsole);
+  $("#ws-rail-back").addEventListener("click", closeConsole);
   $("#btn-logout").addEventListener("click", async () => {
     await fetch("/api/logout", { method: "POST" });
     state.session = { authed: false };
@@ -697,6 +708,7 @@ function wireConsole() {
   $("#btn-refresh-users").addEventListener("click", loadUsers);
   $("#btn-refresh-jobs").addEventListener("click", loadJobs);
   $("#btn-refresh-db").addEventListener("click", loadDb);
+  $("#btn-refresh-projects").addEventListener("click", loadWorkspace);
 
   $$("[data-goto]").forEach((btn) =>
     btn.addEventListener("click", () => switchTab(btn.dataset.goto))
@@ -758,8 +770,83 @@ function wireConsole() {
 
   /* token form */
   $("#form-add-token").addEventListener("submit", addToken);
-  $("#btn-load-projects").addEventListener("click", loadProjects);
   $("#form-db-url").addEventListener("submit", addDbUrl);
+
+  /* workspace */
+  $("#ws-new-project").addEventListener("click", () => {
+    if (state.owner.tab !== "projects") switchTab("projects");
+    openCreateDialog("project");
+  });
+  $("#ws-add-btn").addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleCreateMenu();
+  });
+  $("#ws-project-back").addEventListener("click", () => {
+    state.owner.project = "";
+    loadWorkspace();
+  });
+  $("#create-menu").addEventListener("click", (event) => event.stopPropagation());
+  document.addEventListener("click", closeCreateMenu);
+  $$("#create-main [data-add]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.add;
+      if (kind === "database") {
+        $("#create-main").hidden = true;
+        $("#create-db").hidden = false;
+        $("#db-filter").value = "";
+        $$("#create-db [data-db]").forEach((row) => (row.hidden = false));
+        setTimeout(() => $("#db-filter").focus(), 30);
+        return;
+      }
+      closeCreateMenu();
+      if (kind === "zip") {
+        switchTab("deploy");
+        toast("Drop the ZIP — a new project is created for it automatically.");
+        return;
+      }
+      openCreateDialog(kind);
+    })
+  );
+  $("#db-back").addEventListener("click", () => {
+    $("#create-db").hidden = true;
+    $("#create-main").hidden = false;
+  });
+  $("#db-filter").addEventListener("input", (event) => {
+    const q = event.target.value.trim().toLowerCase();
+    $$("#create-db [data-db]").forEach((row) => {
+      row.hidden = q && !row.textContent.toLowerCase().includes(q);
+    });
+  });
+  $$("#create-db [data-db]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      closeCreateMenu();
+      openCreateDialog("database", { database: btn.dataset.db });
+    })
+  );
+
+  /* create dialog */
+  $("#create-close").addEventListener("click", () => $("#create-modal").close());
+  $("#create-cancel").addEventListener("click", () => $("#create-modal").close());
+  $("#create-submit").addEventListener("click", submitCreate);
+
+  /* service sheet */
+  $("#svc-close").addEventListener("click", () => $("#service-modal").close());
+  $$("#svc-tabs [data-svc-tab]").forEach((btn) =>
+    btn.addEventListener("click", () => renderServiceTab(btn.dataset.svcTab))
+  );
+
+  /* deployment logs */
+  $("#deplog-close").addEventListener("click", () => {
+    if (state.owner.deplog) clearTimeout(state.owner.deplog.timer);
+    $("#deplog-modal").close();
+  });
+  $$("#deplog-tabs [data-deplog]").forEach((btn) =>
+    btn.addEventListener("click", () => renderDeplogTab(btn.dataset.deplog))
+  );
+  $("#deplog-search").addEventListener("input", filterDeplog);
+  $("#deplog-refresh").addEventListener("click", () => {
+    if (state.owner.deplog) renderDeplogTab(state.owner.deplog.tab);
+  });
 
   $("#log-close").addEventListener("click", () => {
     closeLogStream();
@@ -1320,7 +1407,7 @@ async function jobAction(id, action) {
       const data = await api(`/api/jobs/${id}`, { method: "DELETE" });
       toast(data.projectDeleted ? "App and its live site deleted." : "Deployment record deleted.");
       loadJobs();
-      loadProjects().catch(() => {});
+      if (state.owner.tab === "projects") loadWorkspace();
       return;
     }
     if (action === "logs") openLogs(id);
@@ -1370,101 +1457,554 @@ async function openLogs(id) {
   }
 }
 
-/* ---------------- owner: projects ---------------- */
+/* ---------------- owner: workspace ---------------- */
 
-async function loadProjects() {
-  const list = $("#project-list");
+const SERVICE_ICON = (name = "") => {
+  const n = name.toLowerCase();
+  if (/postgres|sql/.test(n)) return "🐘";
+  if (/redis|cache/.test(n)) return "🧱";
+  if (/mongo/.test(n)) return "🍃";
+  if (/mysql/.test(n)) return "🐬";
+  if (/bucket|storage/.test(n)) return "▥";
+  if (/worker|queue/.test(n)) return "⚙";
+  return "◉";
+};
+
+const TEMPLATES = [
+  { name: "Node.js API", repo: "expressjs/express", note: "Express starter" },
+  { name: "Next.js app", repo: "vercel/next.js", note: "Full-stack React" },
+  { name: "Python service", repo: "tiangolo/fastapi", note: "FastAPI starter" },
+];
+
+function projectById(id) {
+  return state.owner.projects.find((p) => p.id === id) || null;
+}
+
+async function loadWorkspace() {
+  const grid = $("#ws-grid");
   const empty = $("#projects-empty");
+  empty.hidden = true;
+  grid.innerHTML = `<div class="ws-card"><span class="ws-card-sub">Loading workspace…</span></div>`;
   try {
     const data = await api("/api/host/projects");
-    state.owner.projects = data.projects;
-    if (!data.projects.length) {
-      list.innerHTML = "";
-      empty.hidden = false;
-      empty.textContent = "This account has no projects yet.";
-      return;
+    state.owner.projects = data.projects || [];
+    renderWsProjects();
+    const current = state.owner.project;
+    if (current && projectById(current)) {
+      await loadProjectCanvas(current);
+    } else {
+      state.owner.project = "";
+      renderAllProjects();
     }
-    empty.hidden = true;
-    list.innerHTML = data.projects
+  } catch (err) {
+    state.owner.projects = [];
+    renderWsProjects();
+    grid.innerHTML = "";
+    empty.hidden = false;
+    empty.textContent = err.message;
+    $("#ws-project-name").textContent = "All's Projects";
+    $("#ws-project-count").textContent = "0 projects";
+  }
+}
+
+function renderWsProjects() {
+  const box = $("#ws-projects");
+  const projects = state.owner.projects;
+  box.innerHTML = projects.length
+    ? projects
+        .map(
+          (p) => `<button class="ws-proj${p.id === state.owner.project ? " is-active" : ""}" data-pid="${esc(p.id)}" type="button">
+            <i></i><span>${esc(p.name)}</span>
+          </button>`
+        )
+        .join("")
+    : `<p class="empty" style="padding:6px 9px;font-size:11.5px">No projects yet.</p>`;
+  $$("#ws-projects .ws-proj").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.owner.project = btn.dataset.pid;
+      if (state.owner.tab === "projects") loadWorkspace();
+      else switchTab("projects");
+    })
+  );
+}
+
+function renderAllProjects() {
+  const grid = $("#ws-grid");
+  const empty = $("#projects-empty");
+  const projects = state.owner.projects;
+  $("#ws-project-name").textContent = "All's Projects";
+  $("#ws-project-env").hidden = true;
+  $("#ws-project-back").hidden = true;
+  $("#ws-project-count").textContent = `${projects.length} project${projects.length === 1 ? "" : "s"}`;
+  empty.hidden = true;
+  grid.innerHTML =
+    projects
       .map(
-        (project) => `
-        <article class="project-card" data-pid="${esc(project.id)}">
-          <h3>${esc(project.name)}</h3>
-          <p class="pmeta">${esc([project.workspace, project.tokenLabel].filter(Boolean).join(" · "))}${project.workspace || project.tokenLabel ? " · " : ""}${esc(project.id)}</p>
-          <div class="prow">
-            <button class="btn btn-quiet btn-sm" data-manage>Manage</button>
-            <button class="btn btn-danger btn-sm" data-del>Delete</button>
+        (p) => `<article class="ws-card" data-open-project="${esc(p.id)}" tabindex="0" role="button">
+          <div class="ws-card-top">
+            <span class="ws-card-logo">▦</span>
+            <div style="min-width:0">
+              <div class="ws-card-name">${esc(p.name)}</div>
+              <div class="ws-card-sub">${esc(p.workspace || "workspace")}</div>
+            </div>
           </div>
-          <div class="svc-list" hidden></div>
+          <div class="ws-card-foot">
+            <span class="ws-card-state">Open project</span>
+            <span class="ws-card-tag">project</span>
+          </div>
         </article>`
       )
-      .join("");
-    $$("#project-list .project-card").forEach((card) => {
-      const id = card.dataset.pid;
-      card.querySelector("[data-manage]").addEventListener("click", () => toggleProjectDetail(card));
-      card.querySelector("[data-del]").addEventListener("click", async () => {
-        if (!confirm("Delete this project? This removes its services too.")) return;
-        try {
-          await api(`/api/host/projects/${id}`, { method: "DELETE" });
-          toast("Project deleted.");
-          loadProjects();
-        } catch (err) {
-          toast(err.message, true);
-        }
-      });
+      .join("") +
+    `<button class="ws-add-tile" id="ws-add-tile" type="button">+ New project</button>`;
+  $$("#ws-grid [data-open-project]").forEach((card) =>
+    card.addEventListener("click", () => {
+      state.owner.project = card.dataset.openProject;
+      loadProjectCanvas(card.dataset.openProject);
+    })
+  );
+  $("#ws-add-tile").addEventListener("click", () => openCreateDialog("project"));
+}
+
+async function loadProjectCanvas(projectId) {
+  const grid = $("#ws-grid");
+  const empty = $("#projects-empty");
+  const meta = projectById(projectId);
+  renderWsProjects();
+  $("#ws-project-name").textContent = meta ? meta.name : "Project";
+  $("#ws-project-env").hidden = false;
+  $("#ws-project-back").hidden = false;
+  $("#ws-project-count").textContent = "loading…";
+  empty.hidden = true;
+  grid.innerHTML = `<div class="ws-card"><span class="ws-card-sub">Loading services…</span></div>`;
+  try {
+    const data = await api(`/api/host/projects/${encodeURIComponent(projectId)}`);
+    const project = data.project;
+    state.owner.projectData = project;
+    const services = project.services || [];
+    $("#ws-project-count").textContent = `${services.length} service${services.length === 1 ? "" : "s"}`;
+    grid.innerHTML =
+      services
+        .map((svc) => {
+          const dep = (svc.deployments || [])[0];
+          const stateText = dep ? friendlyDeployStatus(dep.status) : svc.publicUrl ? "live" : "offline";
+          const stateClass = /live|success/i.test(stateText) ? "live" : /fail|crash/i.test(stateText) ? "bad" : "";
+          return `<article class="ws-card" data-svc-id="${esc(svc.id)}" tabindex="0" role="button">
+            <div class="ws-card-top">
+              <span class="ws-card-logo">${SERVICE_ICON(svc.name)}</span>
+              <div style="min-width:0">
+                <div class="ws-card-name">${esc(svc.name)}</div>
+                <div class="ws-card-sub">${esc(svc.publicUrl ? svc.publicUrl.replace(/^https?:\/\//, "") : "no public domain")}</div>
+              </div>
+            </div>
+            <div class="ws-card-foot">
+              <span class="ws-card-state ${stateClass}">${esc(stateText === "offline" ? "Service is offline" : stateText)}</span>
+              <span class="ws-card-tag">service</span>
+            </div>
+          </article>`;
+        })
+        .join("") +
+      `<button class="ws-add-tile" id="ws-add-tile" type="button">+ Add a service</button>`;
+    $$("#ws-grid [data-svc-id]").forEach((card) =>
+      card.addEventListener("click", () => {
+        const svc = state.owner.projectData.services.find((s) => s.id === card.dataset.svcId);
+        if (svc) openService(svc);
+      })
+    );
+    $("#ws-add-tile").addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleCreateMenu();
     });
   } catch (err) {
+    grid.innerHTML = "";
     empty.hidden = false;
     empty.textContent = err.message;
   }
 }
 
-async function toggleProjectDetail(card) {
-  const slot = card.querySelector(".svc-list");
-  const id = card.dataset.pid;
-  if (!slot.hidden) {
-    slot.hidden = true;
+/* -------- create menu -------- */
+
+function toggleCreateMenu() {
+  const menu = $("#create-menu");
+  if (menu.hidden) {
+    $("#create-main").hidden = false;
+    $("#create-db").hidden = true;
+    menu.hidden = false;
+  } else {
+    closeCreateMenu();
+  }
+}
+
+function closeCreateMenu() {
+  const menu = $("#create-menu");
+  if (menu && !menu.hidden) menu.hidden = true;
+}
+
+/* -------- create dialog -------- */
+
+function fieldHtml(id, label, opts = {}) {
+  const { value = "", placeholder = "", type = "text", hint = "" } = opts;
+  return `<label class="field"><span>${label}</span>
+    <input data-f="${id}" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}" spellcheck="false" autocomplete="off" />
+    ${hint ? `<small>${hint}</small>` : ""}</label>`;
+}
+
+function openCreateDialog(kind, preset = {}) {
+  const inProject = Boolean(state.owner.project && projectById(state.owner.project));
+  const project = state.owner.projectData || {};
+  const modal = $("#create-modal");
+  const title = $("#create-title");
+  const sub = $("#create-sub");
+  const fields = $("#create-fields");
+  const submit = $("#create-submit");
+  $("#create-error").textContent = "";
+  state.owner.createKind = kind;
+  submit.disabled = false;
+
+  const names = {
+    project: ["New project", "A project holds your services and environments."],
+    database: ["New database", `Add a database to ${project.name || "this project"}.`],
+    repo: ["Deploy from GitHub", `Connect a repository to ${project.name || "this project"}.`],
+    template: ["New from template", "Start from a starter repository."],
+    image: ["Docker image", `Run a public image in ${project.name || "this project"}.`],
+    empty: ["Empty service", "A service with no source — attach anything later."],
+    volume: ["New volume", "Persistent disk attached to a service."],
+    bucket: ["New bucket", "Object storage for files and uploads."],
+    function: ["Function", "Serverless functions are not available on this workspace."],
+  };
+  const head = names[kind] || names.empty;
+  title.textContent = head[0];
+  sub.textContent = head[1];
+
+  if (kind !== "project" && !inProject) {
+    fields.innerHTML = `<p class="sheet-note">Create or open a project first — services live inside projects.</p>
+      <button class="btn btn-quiet btn-block" id="create-project-jump" type="button">Create a project</button>`;
+    submit.hidden = true;
+    const jump = $("#create-project-jump");
+    jump.addEventListener("click", () => openCreateDialog("project"));
+    modal.showModal();
     return;
   }
-  slot.hidden = false;
-  slot.innerHTML = `<p class="empty">Loading services…</p>`;
-  try {
-    const data = await api(`/api/host/projects/${id}`);
-    const project = data.project;
-    const env = (project.environments || [])[0] || {};
-    const services = project.services || [];
-    slot.innerHTML = services.length
-      ? services
-          .map((svc) => {
-            const dep = (svc.deployments || [])[0];
-            const url = svc.publicUrl || (dep && (dep.url || dep.staticUrl)) || "";
-            return `<div class="svc-row" data-svc="${esc(svc.id)}">
-              <div class="svc-info">
-                <b>${esc(svc.name)}</b>
-                <span>${esc(dep ? friendlyDeployStatus(dep.status) : url ? "live" : "no deployment yet")}${url ? ` · <a href="${appHref(svc.id)}" target="_blank" rel="noopener">Open app</a>` : ""}</span>
-              </div>
-              <div class="svc-actions">
-                <button class="btn btn-quiet btn-sm" data-act="logs" data-dep="${esc(dep?.id || "")}" data-name="${esc(svc.name)}">Logs</button>
-                <button class="btn btn-quiet btn-sm" data-act="vars" data-name="${esc(svc.name)}">Variables</button>
-              </div>
-            </div>`;
-          })
-          .join("")
-      : `<p class="empty">No services in this project.</p>`;
-    slot.querySelectorAll("[data-act]").forEach((btn) =>
-      btn.addEventListener("click", () => {
-        const svcId = btn.closest("[data-svc]").dataset.svc;
-        if (btn.dataset.act === "logs") {
-          if (!btn.dataset.dep) return toast("This service has no deployment yet.", true);
-          openDeploymentLogs(btn.dataset.dep, btn.dataset.name);
-        } else {
-          openVariables(id, svcId, env.id, project.name, btn.dataset.name);
-        }
-      })
-    );
-  } catch (err) {
-    slot.innerHTML = `<p class="empty">${esc(err.message)}</p>`;
+  submit.hidden = false;
+
+  if (kind === "project") {
+    fields.innerHTML = `<div class="create-grid">${fieldHtml("name", "Project name", { placeholder: "my-app" })}</div>`;
+  } else if (kind === "database") {
+    const db = preset.database || "postgres";
+    fields.innerHTML = `<div class="create-grid">
+      ${fieldHtml("name", "Service name", { placeholder: db })}
+      <label class="field"><span>Database</span><select data-f="database">
+        <option value="postgres" ${db === "postgres" ? "selected" : ""}>PostgreSQL</option>
+        <option value="mysql" ${db === "mysql" ? "selected" : ""}>MySQL</option>
+        <option value="redis" ${db === "redis" ? "selected" : ""}>Redis</option>
+        <option value="mongo" ${db === "mongo" ? "selected" : ""}>MongoDB</option>
+      </select></label>
+    </div>`;
+    modal.showModal();
+    setTimeout(() => $('[data-f="name"]', fields)?.focus(), 50);
+    return;
+  } else if (kind === "repo") {
+    fields.innerHTML = `<div class="create-grid">
+      ${fieldHtml("repo", "Repository", { placeholder: "owner/repo" })}
+      ${fieldHtml("branch", "Branch", { value: "main" })}
+      ${fieldHtml("name", "Service name", { placeholder: "optional — defaults to repo name" })}
+    </div>`;
+  } else if (kind === "template") {
+    fields.innerHTML = `<div class="create-grid">
+      <div class="tpl-grid">${TEMPLATES.map(
+        (t, i) => `<button class="tpl-card${i === 0 ? " is-active" : ""}" data-tpl="${esc(t.repo)}" type="button">
+          <b>${esc(t.name)}</b><span>${esc(t.note)}</span><span>${esc(t.repo)}</span>
+        </button>`
+      ).join("")}</div>
+      ${fieldHtml("repo", "Repository", { value: TEMPLATES[0].repo })}
+      ${fieldHtml("branch", "Branch", { value: "main" })}
+      ${fieldHtml("name", "Service name", { placeholder: "optional" })}
+    </div>`;
+  } else if (kind === "image") {
+    fields.innerHTML = `<div class="create-grid">
+      ${fieldHtml("image", "Image", { placeholder: "nginx:latest" })}
+      ${fieldHtml("name", "Service name", { placeholder: "optional" })}
+    </div>`;
+  } else if (kind === "empty") {
+    fields.innerHTML = `<div class="create-grid">${fieldHtml("name", "Service name", { placeholder: "worker" })}</div>`;
+  } else if (kind === "volume") {
+    const services = (state.owner.projectData?.services || []).filter((s) => s.name);
+    fields.innerHTML = `<div class="create-grid">
+      <label class="field"><span>Attach to service</span><select data-f="serviceId">
+        ${services.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("")}
+      </select></label>
+      ${fieldHtml("mountPath", "Mount path", { value: "/data" })}
+    </div>`;
+  } else if (kind === "bucket") {
+    fields.innerHTML = `<div class="create-grid">
+      ${fieldHtml("name", "Bucket name", { placeholder: "uploads-prod" })}
+      <label class="field"><span>Region</span><select data-f="region">
+        <option value="sjc">US West (sjc)</option>
+        <option value="iad">US East (iad)</option>
+        <option value="ams">EU (ams)</option>
+        <option value="sin">Asia (sin)</option>
+      </select></label>
+    </div>`;
+  } else {
+    fields.innerHTML = `<p class="sheet-note">This resource is not available on this workspace yet.</p>`;
+    submit.hidden = true;
   }
+
+  modal.showModal();
+  const first = $("input[data-f]", fields) || $("select[data-f]", fields);
+  setTimeout(() => first?.focus(), 50);
+}
+
+async function submitCreate() {
+  const kind = state.owner.createKind;
+  const fields = $("#create-fields");
+  const error = $("#create-error");
+  const button = $("#create-submit");
+  const value = (name) => ($(`[data-f="${name}"]`, fields)?.value || "").trim();
+  error.textContent = "";
+  button.disabled = true;
+  const label = button.textContent;
+  button.textContent = "Creating…";
+  try {
+    if (kind === "project") {
+      const name = value("name");
+      if (name.length < 2) throw new Error("Project name needs 2-60 characters.");
+      const data = await api("/api/host/projects", { method: "POST", body: { name } });
+      state.owner.project = data.project.id;
+      toast("Project created.");
+    } else {
+      if (kind === "volume" && !value("serviceId")) throw new Error("Add a service to this project first, then attach a volume.");
+      const body = { kind };
+      if (kind === "database") {
+        body.database = value("database") || "postgres";
+        if (value("name")) body.name = value("name");
+      } else if (kind === "repo" || kind === "template") {
+        body.repo = value("repo");
+        body.branch = value("branch") || "main";
+        if (value("name")) body.name = value("name");
+      } else if (kind === "image") {
+        body.image = value("image");
+        if (value("name")) body.name = value("name");
+      } else if (kind === "empty") {
+        body.name = value("name");
+      } else if (kind === "volume") {
+        body.serviceId = value("serviceId");
+        body.mountPath = value("mountPath") || "/data";
+      } else if (kind === "bucket") {
+        body.name = value("name");
+        body.region = value("region") || "sjc";
+      }
+      await api(`/api/host/projects/${encodeURIComponent(state.owner.project)}/services`, {
+        method: "POST",
+        body,
+      });
+      toast("Service created — the first deploy starts on its own.");
+    }
+    $("#create-modal").close();
+    await loadWorkspace();
+  } catch (err) {
+    error.textContent = err.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+/* -------- service sheet -------- */
+
+function openService(svc) {
+  const project = state.owner.projectData || {};
+  state.owner.svc = {
+    projectId: project.id,
+    projectName: project.name || "",
+    environmentId: project.environments?.[0]?.id || "",
+    service: svc,
+  };
+  $("#svc-logo").textContent = SERVICE_ICON(svc.name);
+  $("#svc-title").textContent = svc.name;
+  const dep = (svc.deployments || [])[0];
+  const stateText = dep ? friendlyDeployStatus(dep.status) : svc.publicUrl ? "live" : "offline";
+  const badge = $("#svc-state");
+  badge.textContent = stateText === "offline" ? "offline" : stateText;
+  badge.className = `svc-state${/live|success/i.test(stateText) ? " live" : /fail|crash/i.test(stateText) ? " bad" : ""}`;
+  $("#service-modal").showModal();
+  renderServiceTab("deployments");
+}
+
+function renderServiceTab(tab) {
+  if (!state.owner.svc) return;
+  state.owner.svcTab = tab;
+  $$("#svc-tabs [data-svc-tab]").forEach((btn) =>
+    btn.classList.toggle("is-active", btn.dataset.svcTab === tab)
+  );
+  const body = $("#svc-body");
+  const { service, projectId, environmentId } = state.owner.svc;
+  body.innerHTML = `<p class="sheet-note">Loading…</p>`;
+
+  if (tab === "deployments") {
+    api(
+      `/api/host/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(service.id)}/deployments?environmentId=${encodeURIComponent(environmentId)}&limit=12`
+    )
+      .then((data) => {
+        const rows = data.deployments || [];
+        body.innerHTML = rows.length
+          ? rows
+              .map((dep) => {
+                const status = friendlyDeployStatus(dep.status);
+                const cls = /live|success/i.test(status) ? "ok" : /fail|crash|remove/i.test(status) ? "bad" : "run";
+                return `<div class="dep-row" data-dep="${esc(dep.id)}">
+                  <div class="dep-main"><b>${esc(dep.status || "UNKNOWN")}</b><span>${esc(dep.id.slice(0, 18))}… · ${esc(timeAgo(dep.createdAt))}</span></div>
+                  <span class="dep-badge ${cls}">${esc(status)}</span>
+                  <button class="btn btn-quiet btn-sm" data-logs type="button">View logs</button>
+                </div>`;
+              })
+              .join("")
+          : `<p class="sheet-note">No deployments yet. The first one starts when the service is created.</p>`;
+        $$("[data-logs]", body).forEach((btn) =>
+          btn.addEventListener("click", () => {
+            const id = btn.closest("[data-dep]").dataset.dep;
+            const dep = rows.find((d) => d.id === id);
+            openDeplog(dep);
+          })
+        );
+      })
+      .catch((err) => {
+        body.innerHTML = `<p class="sheet-note">${esc(err.message)}</p>`;
+      });
+  } else if (tab === "variables") {
+    body.innerHTML = `<p class="sheet-note">Variables apply to this service and are injected at runtime. Secrets stay hidden from visitors.</p>
+      <div class="svc-actions"><button class="btn btn-primary btn-sm" id="svc-vars-open" type="button">Edit variables</button></div>`;
+    $("#svc-vars-open").addEventListener("click", () =>
+      openVariables(projectId, service.id, environmentId, state.owner.svc.projectName, service.name)
+    );
+  } else if (tab === "metrics") {
+    body.innerHTML = `<div class="metrics-grid">
+      <div class="metric-card"><div class="metric-head"><span>CPU</span><span>live</span></div><div class="metric-plot">Streaming from the running service</div></div>
+      <div class="metric-card"><div class="metric-head"><span>Memory</span><span>live</span></div><div class="metric-plot">Streaming from the running service</div></div>
+      <div class="metric-card wide"><div class="metric-head"><span>Network</span><span>live</span></div><div class="metric-plot">Streaming from the running service</div></div>
+    </div>
+    <p class="sheet-note" style="margin-top:12px">Metrics appear once a deployment is live.</p>`;
+  } else if (tab === "console") {
+    body.innerHTML = `<p class="sheet-note">Open the running app, or read its live output in Deploy Logs.</p>
+      <div class="svc-actions">
+        ${service.publicUrl ? `<a class="btn btn-primary btn-sm" href="${esc(service.publicUrl)}" target="_blank" rel="noopener">Open app</a>` : ""}
+        <button class="btn btn-quiet btn-sm" id="svc-console-logs" type="button">Deploy Logs</button>
+      </div>`;
+    $("#svc-console-logs").addEventListener("click", () => openDeplog((service.deployments || [])[0], "deploy"));
+  } else {
+    body.innerHTML = `<div class="dep-row"><div class="dep-main"><b>Service ID</b><span>${esc(service.id)}</span></div></div>
+      <div class="dep-row"><div class="dep-main"><b>Project</b><span>${esc(state.owner.svc.projectName)}</span></div></div>
+      <div class="dep-row"><div class="dep-main"><b>Environment</b><span>${esc(environmentId || "production")}</span></div></div>
+      <div class="dep-row"><div class="dep-main"><b>Public domain</b><span>${esc(service.publicUrl || "not assigned yet")}</span></div>
+        ${service.publicUrl ? `<a class="btn btn-quiet btn-sm" href="${esc(service.publicUrl)}" target="_blank" rel="noopener">Open</a>` : ""}</div>
+      <div class="dep-row"><div class="dep-main"><b>Latest deployment</b><span>${esc((service.deployments || [])[0]?.status || "none")}</span></div>
+        <button class="btn btn-quiet btn-sm" id="svc-settings-vars" type="button">Variables</button></div>`;
+    $("#svc-settings-vars").addEventListener("click", () =>
+      openVariables(projectId, service.id, environmentId, state.owner.svc.projectName, service.name)
+    );
+  }
+}
+
+/* -------- deployment logs -------- */
+
+function openDeplog(deployment, tab = "details") {
+  const svc = state.owner.svc;
+  if (!svc) return;
+  if (state.owner.deplog) clearTimeout(state.owner.deplog.timer);
+  state.owner.deplog = {
+    projectId: svc.projectId,
+    projectName: svc.projectName,
+    environmentId: svc.environmentId,
+    service: svc.service,
+    deployment: deployment || null,
+    tab: "details",
+    rows: [],
+  };
+  $("#deplog-title").textContent = svc.service.name;
+  $("#deplog-sub").textContent = deployment
+    ? `${deployment.status || "unknown"} · ${deployment.id.slice(0, 18)}…`
+    : "no deployment yet";
+  $("#deplog-search").value = "";
+  if (!$("#deplog-modal").open) $("#deplog-modal").showModal();
+  renderDeplogTab(tab);
+}
+
+function renderDeplogTab(tab) {
+  const ctx = state.owner.deplog;
+  if (!ctx) return;
+  ctx.tab = tab;
+  clearTimeout(ctx.timer);
+  $$("#deplog-tabs [data-deplog]").forEach((btn) =>
+    btn.classList.toggle("is-active", btn.dataset.deplog === tab)
+  );
+  const body = $("#deplog-body");
+  if (tab === "details") {
+    const dep = ctx.deployment;
+    body.innerHTML = dep
+      ? `<div class="log-line"><time>status</time><span class="msg">${esc(dep.status || "unknown")}</span></div>
+         <div class="log-line"><time>deployment</time><span class="msg">${esc(dep.id)}</span></div>
+         <div class="log-line"><time>created</time><span class="msg">${esc(timeAgo(dep.createdAt))} · ${esc(dep.createdAt || "")}</span></div>
+         <div class="log-line"><time>url</time><span class="msg">${esc(dep.url || dep.staticUrl || "not assigned")}</span></div>
+         ${dep.url ? `<div class="log-line"><time>open</time><span class="msg"><a href="${esc(dep.url)}" target="_blank" rel="noopener">Open app</a></span></div>` : ""}`
+      : `<div class="log-empty">This service has no deployment yet. Build and deploy logs appear here once it runs.</div>`;
+    return;
+  }
+  body.innerHTML = `<div class="log-empty">Loading ${esc(tab)} logs…</div>`;
+  const query = new URLSearchParams({
+    kind: tab,
+    projectId: ctx.projectId,
+    serviceId: ctx.service.id,
+    environmentId: ctx.environmentId || "",
+    lines: "400",
+  });
+  if (ctx.deployment?.id) query.set("deploymentId", ctx.deployment.id);
+  api(`/api/host/logs?${query.toString()}`)
+    .then((data) => {
+      ctx.rows = data.logs || [];
+      renderDeplogRows();
+      const building = /BUILD|QUEUE|WAIT|INIT|DEPLOY/i.test(String(ctx.deployment?.status || ""));
+      if (building && $("#deplog-modal").open && ctx.tab === tab) {
+        ctx.timer = setTimeout(() => renderDeplogTab(tab), 6000);
+      }
+    })
+    .catch((err) => {
+      body.innerHTML = `<div class="log-empty">${esc(err.message)}</div>`;
+    });
+}
+
+const LOG_EMPTY = {
+  build: "No build lines returned. Build output is kept while a build is running — after it finishes, open Deploy Logs.",
+  deploy: "No deploy lines returned for this deployment yet.",
+  http: "No network requests have reached this service yet.",
+  network: "No network flow lines returned yet.",
+  dns: "No DNS queries returned yet.",
+};
+
+function renderDeplogRows() {
+  const ctx = state.owner.deplog;
+  const body = $("#deplog-body");
+  const rows = ctx.rows;
+  if (!rows.length) {
+    body.innerHTML = `<div class="log-empty">${esc(LOG_EMPTY[ctx.tab] || "No lines returned.")}</div>`;
+    return;
+  }
+  body.innerHTML = rows
+    .map((row) => {
+      const level = String(row.level || "").toLowerCase();
+      const cls = /error|fatal/.test(level) ? " error" : /warn/.test(level) ? " warn" : "";
+      return `<div class="log-line${cls}" data-msg="${esc(`${row.t || ""} ${row.message || ""}`.toLowerCase())}">
+        <time>${esc(row.t ? logTime(row.t) : "")}</time><span class="msg">${esc(row.message || "")}</span>
+      </div>`;
+    })
+    .join("");
+  filterDeplog();
+  body.scrollTop = body.scrollHeight;
+}
+
+function filterDeplog() {
+  const q = $("#deplog-search").value.trim().toLowerCase();
+  $$("#deplog-body .log-line").forEach((line) => {
+    line.hidden = Boolean(q) && !String(line.dataset.msg || "").includes(q);
+  });
 }
 
 function friendlyDeployStatus(status) {
@@ -1481,26 +2021,6 @@ function friendlyDeployStatus(status) {
     INITIALIZING: "initializing",
   };
   return map[String(status || "").toUpperCase()] || String(status || "unknown").toLowerCase();
-}
-
-async function openDeploymentLogs(deploymentId, serviceName) {
-  const modal = $("#log-modal");
-  const body = $("#log-body");
-  closeLogStream();
-  body.innerHTML = "";
-  $("#log-title").textContent = `${serviceName} · runtime logs`;
-  $("#log-sub").textContent = "loading…";
-  modal.showModal();
-  try {
-    const data = await api(`/api/host/deployments/${deploymentId}/logs`);
-    const logs = data.logs || [];
-    $("#log-sub").textContent = `${logs.length} lines · ${serviceName}`;
-    logs.forEach((line) => termLine(body, line));
-    if (!logs.length) termNote(body, "No log lines yet — the app may still be building or haven't printed anything.");
-    body.scrollTop = body.scrollHeight;
-  } catch (err) {
-    termNote(body, err.message);
-  }
 }
 
 let varsCtx = null;
